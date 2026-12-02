@@ -1,35 +1,56 @@
 # english-plan
 
-12 个月英语自学计划（旅游英语 + 远程工作英文会议），每天早上自动发一封「今天做什么」到邮箱。
-发送时刻不保证准点（GitHub 的 cron 是共享队列，实测晚 4–21 小时），但**每个北京时间自然日只发一封**，
-而且邮件跟「你学完没」走、不跟日历走 —— 迟到一小时或迟到一天都不会漏课。
+12 个月英语自学计划（旅游英语 + 远程工作英文会议），每天北京时间 01:00 由 **cron-job.org** 触发一次 GitHub Actions，把「今天做什么」发到邮箱。
 
-- `english-plan.md` —— 52 周打卡表，每天一条具体动作，App 名字写死在里面
-- `english-mail-reminder.py` —— 读 md，生成邮件，通过 163 SMTP 发送（纯标准库）
-- `.github/workflows/daily-mail.yml` —— 云端跑，不依赖本机开机；一天 5 个 cron 槽位 + `sent_today.py` 去重，保证每天只一封
-- `progress.json` —— 进度锚点（已完成到第几课），决定「今天发哪一课」
-- `.github/scripts/sent_today.py` —— 查「北京时间今天是否已发过」，防止多个 cron 槽位重复发信
+两个设计前提：
 
-## 一次性配置（10 分钟）
+1. **邮件跟「你学完没」走，不跟日历走**（`progress.json`）——落后了也不会被日历甩下，第二天发来的还是同一课。
+2. **每天最多一封**（`sent_today.py` 去重）——外部定时器、GitHub 兜底 cron、手动触发，谁先成功谁发。
 
-### 1. 建仓库并推送
+## 文件
+
+| 文件 | 作用 |
+|---|---|
+| `english-plan.md` | 52 周打卡表，每天一条具体动作，App 名字写死在里面 |
+| `english-mail-reminder.py` | 读 md，生成邮件，通过 163 SMTP 发送（纯标准库） |
+| `progress.json` | 进度锚点（已完成到第几课），决定「今天发哪一课」 |
+| `checkin.bat` | 一键打卡：`--checkin` + commit + push |
+| `.github/workflows/daily-mail.yml` | 实际发信的 job（被外部 cron 触发；GitHub 自己的 cron 保留作兜底） |
+| `.github/scripts/sent_today.py` | 查「北京时间今天是否已发过」，重复就跳过 |
+
+## 发送链路
+
+```
+cron-job.org  01:00 Asia/Shanghai
+  └─ POST /repos/.../actions/workflows/daily-mail.yml/dispatches   {"ref":"main"}
+       └─ Actions run
+            ├─ sent_today.py：北京今天已有 success 的 run？ → 有则直接退出
+            ├─ python english-mail-reminder.py
+            └─ 163 SMTP → 邮箱
+```
+
+GitHub 自带 cron 的延迟是**小时级**（实测见文末），只是兜底：外部定时器成功的那天，兜底跑起来会被去重挡住。
+
+## 一次性配置
+
+### 1. 仓库
 
 ```bash
-# 在 GitHub 网页上新建仓库，名字 english-plan，选 Private
 cd D:/Code/PI/03_英语学习/english-plan-repo
 git remote add origin https://github.com/Big-big-orange/english-plan.git
 git branch -M main
 git push -u origin main
 ```
 
-> 第一次推送会弹浏览器要求登录，用你的 GitHub 账号授权即可（Git Credential Manager）。
+> 当前是公开仓库：Actions 不计分钟数。转 Private 也够用（每天 1 分钟以内）。
+> 第一次推送会弹浏览器要求登录，用 GitHub 账号授权即可（Git Credential Manager）。
 
-### 2. 加 Secret
+### 2. Secret
 
 仓库 → **Settings** → **Secrets and variables** → **Actions** → **New repository secret**
 
 - Name：`ENGLISH_MAIL_CONFIG`
-- Secret：把下面这段填进去（换成你的授权码）
+- Secret：
 
 ```json
 {
@@ -45,65 +66,111 @@ git push -u origin main
 }
 ```
 
-### 3. 手动跑一次验证
+### 3. cron-job.org（准点触发，替代 GitHub cron）
 
-仓库 → **Actions** → 左侧 `english-mail` → 右侧 **Run workflow** → 绿色按钮
+**a. 建一个最小权限的 PAT**
 
-跑完看日志，最后一行是 `已发送: [英语] ...` 就成功了。
+GitHub → **Settings → Developer settings → Fine-grained tokens → Generate new token**
 
-## 进度模式：邮件跟着「你学完没」走，不跟日历走
+- **Repository access**：Only select repositories → `english-plan`
+- **Permissions**：`Actions` → **Read and write**（其余全部 No access）
+- **Expiration**：90 天
 
-日历和进度一定会分叉（生病、出差、单纯没学），所以「第几天」由 `progress.json` 决定，
-日历只用来算倒计时和落后天数。落后了也不会被日历甩下——第二天发来的还是同一课。
+**b. 在 cron-job.org 里 Import from cURL**，粘贴：
 
 ```bash
-python english-mail-reminder.py --checkin        # 今天这课上完，进度 +1
-python english-mail-reminder.py --checkin 14     # 直接对齐到「已完成 14 课」
-python english-mail-reminder.py --dry-run        # 看看明天那封信长什么样
-git add -A && git commit -m "checkin: day 15" && git push
+curl -sS -X POST "https://api.github.com/repos/Big-big-orange/english-plan/actions/workflows/daily-mail.yml/dispatches" -H "Accept: application/vnd.github+json" -H "Authorization: Bearer github_pat_把你的token" -H "X-GitHub-Api-Version: 2022-11-28" -H "Content-Type: application/json" -d "{\"ref\":\"main\"}"
 ```
 
-`--checkin` 会同时做两件事：把 `english-plan.md` 里那一天的行改成 ✅，并推进 `progress.json`。
-给绝对值（`--checkin 14`）等于重定基线：第 1–14 课标 ✅、第 15 课以后退回 ☐，所以补账和纠错都用它，
-**不要手改 `progress.json`**，否则计划表和进度锚点会打架。
-邮件头部会印上「进度 第 N 课 / 364 · 日历第 M 天 · 落后 K 天」，落后 ≥7 天时额外附一段补课办法。
+导入后确认这几项：
 
-> 每次打卡都要 commit + push，否则云端读到的还是旧进度。
-> 没有 `progress.json` 时脚本退回原来的日历模式（向后兼容）。
+| 字段 | 值 |
+|---|---|
+| Method | `POST` |
+| URL | `https://api.github.com/repos/Big-big-orange/english-plan/actions/workflows/daily-mail.yml/dispatches` |
+| Headers | `Accept`、`Authorization`、`X-GitHub-Api-Version`、`Content-Type` 四条都在 |
+| Body | `{"ref":"main"}` |
+
+**c. 计划设置**
+
+| 项 | 值 |
+|---|---|
+| Schedule | Every 1 day，`01:00` |
+| Timezone | **`Asia/Shanghai`**（默认是 UTC，选错就成 09:00 收信） |
+| Timeout | 30 秒 |
+| Retry | 失败重试 2 次，间隔 5 分钟 |
+| Notifications | 开启 failure email |
+
+期望响应是 **`204`**（成功无 body）：`401` = token 失效，`403` = 少了 `Actions: write`，`404` = 仓库/文件名不对。
+
+### 4. 验证
+
+```bash
+curl -sS -o /dev/null -w "%{http_code}\n" -X POST \
+  "https://api.github.com/repos/Big-big-orange/english-plan/actions/workflows/daily-mail.yml/dispatches" \
+  -H "Accept: application/vnd.github+json" \
+  -H "Authorization: Bearer github_pat_你的token" \
+  -H "X-GitHub-Api-Version: 2022-11-28" \
+  -H "Content-Type: application/json" \
+  -d '{"ref":"main"}'
+```
+
+返回 `204` 后，几秒内 Actions 会出现一条 `event = workflow_dispatch` 的 run，日志最后一行是 `已发送: [英语] ...`。
+（如果当天已经发过，这条 run 会在去重那里退出，日志是 `[guard] 北京时间 ... 已发过`，属正常。）
+
+## 进度模式：邮件跟着「你学完没」走
+
+日历和进度一定会分叉（生病、出差、单纯没学），所以「第几课」由 `progress.json` 决定，
+日历只用来算倒计时和落后天数。
+
+```bash
+./checkin.bat              # 今天这课上完：--checkin + commit + push（cmd 里直接 checkin.bat）
+./checkin.bat 14           # 重定基线到「已完成第 14 课」，补账/纠错用
+python english-mail-reminder.py --dry-run   # 看看明天那封信长什么样
+```
+
+> Git Bash 下必须写 `./checkin.bat`（bash 不搜索当前目录）；用 `cmd` 则可以直接 `checkin.bat 14`。
+
+`--checkin` 同时做两件事：把 `english-plan.md` 里那一天的行改成 ✅，并推进 `progress.json`。
+给绝对值（`--checkin 14`）等于重定基线：第 1–14 课标 ✅、第 15 课以后退回 ☐。
+**不要手改 `progress.json`**，否则计划表和进度锚点会打架。
+
+邮件头部会印「进度 第 N 课 / 364 · 日历第 M 天 · 落后 K 天」，落后 ≥7 天时额外附一段补课办法。
+没有 `progress.json` 时脚本退回日历模式（向后兼容）。
+
+> 打卡必须 push：云端读到的是仓库里的 `progress.json`，本地 commit 不 push 等于没打卡。
 
 ## 日常怎么用
 
 | 想做什么 | 怎么做 |
 |---|---|
-| 每天自动收信 | 什么都不用做，01:00 自动发 |
-| 今天没收到 | Actions 里看那次 run 的日志，或补跑一次 Run workflow |
-| 改计划 | 直接改 `english-plan.md` 里对应那周的文字，push 上去，第二天生效 |
-| 打卡 | 双击 `checkin.bat`（= `--checkin` + commit + push），或手跑 `python english-mail-reminder.py --checkin` |
-| 落后了 | 什么都不用改，邮件自动停在「下一课」；按邮件里的补课办法追 |
+| 每天自动收信 | 什么都不用做，cron-job.org 01:00 触发 |
+| 今天没收到 | Actions 里看当天那次 run 的日志；也可以在 cron-job.org 点 Test run |
+| 今天想强制重发 | 本地 `python english-mail-reminder.py --test`（当天已发过时，云端触发会被去重挡住） |
+| 打卡 | `./checkin.bat`（= `--checkin` + commit + push） |
+| 补账 / 纠错 | `./checkin.bat N`（N = 实际完成到第几课） |
+| 改计划 | 改 `english-plan.md` 对应那周的文字，push，明天生效 |
+| 落后了 | 什么都不用改，邮件自动停在「下一课」，按邮件里的补课办法追 |
 | 换邮箱/授权码 | 改 Secret，不用改代码 |
-
-```bash
-git add -A && git commit -m "week(07): 5/7 天，卡点=didja 连读" && git push
-```
 
 ## 需要注意
 
-- **延迟（实测数据）**：2026-11-04 ~ 12-02 共 29 次定时 run，全部成功的，但比 01:00 晚
-  **3.9–21.3 小时**（中位 6.7 小时）：多数在 05:00–11:00 到，最晚一次 22:18。这不是脚本慢
-  （job 本身只跑 10–17 秒），是 GitHub 免费队列对「每天只跑一次的低活跃仓库」降权调度。
-  想更准点只有两条路：① 外部定时器（cron-job.org / Cloudflare Cron）到点调 `workflow_dispatch`，
-  需要配一个只带 `Actions: write` 的 PAT；② 本机 Windows 任务计划程序跑 `run-mail.bat`，但要开机。
-- **重复保护**：`.github/scripts/sent_today.py` 会读本 workflow 今天的 run 列表，
-  已有成功记录就直接退出，所以多槽位不会刷重复邮件。
-- **60 天不活跃会被停**：仓库连续 60 天没有任何提交，定时任务会被自动禁用。每周打卡 commit 一次就不会触发。
-- **额度**：私有仓库免费 2000 分钟/月，这个任务每天约 20 秒，一个月不到 10 分钟。
-- **失败会通知**：脚本报错会让 job 失败，GitHub 会发邮件提醒你（就发到你 GitHub 注册邮箱）。
+- **主力是 cron-job.org，GitHub cron 只是兜底**：2026-11-04 ~ 12-02 的 29 次 GitHub 定时 run 全部成功，
+  但比 01:00 晚 **3.9–21.3 小时**（中位 6.7 小时），最晚一次 22:18——job 本身只跑 10–17 秒，
+  是 GitHub 对「每天只跑一次的低活跃仓库」降权调度。所以准点交给外部定时器。
+- **PAT 90 天到期**：届时 cron-job.org 开始返回 401，邮件回落到兜底 cron（早上才到）。到期前记得换新 token，
+  或看 cron-job.org 的失败邮件提醒。
+- **别点 `Disable workflow`**：会把 `workflow_dispatch` 一起禁掉，外部触发直接 404。要停就改 yml 里的 cron。
+- **去重只认 success**：发信失败不会占用当天的名额，后面的兜底槽位会自动重试。
+- **60 天不活跃**：只停 GitHub 自己的 `schedule` 槽位，外部 dispatch 不受影响；正常打卡每周都有 commit，碰不到。
+- **失败会通知**：job 失败时 GitHub 会发邮件到注册邮箱；cron-job.org 那边也开了 failure email，两头都有。
 - **别把授权码提交进仓库**：`.gitignore` 已屏蔽 `english-mail.config.json`，Secret 里的值只有 Actions 能读。
+- **录音不进仓库**：`.gitignore` 已屏蔽 `audio/`、`*.m4a`、`*.wav`、`*.mp3`，避免 `git add -A` 把几十 MB 录音推上去。
 
 ## 本地想手动发一封
 
 ```bash
 cp english-mail.config.example.json english-mail.config.json   # 首次
-python english-mail-reminder.py --dry-run     # 预览
-python english-mail-reminder.py --test        # 真发
+python english-mail-reminder.py --dry-run     # 预览，不发
+python english-mail-reminder.py --test        # 真发（绕过去重）
 ```
