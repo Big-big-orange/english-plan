@@ -47,6 +47,24 @@ git push -u origin main
 
 跑完看日志，最后一行是 `已发送: [英语] ...` 就成功了。
 
+## 进度模式：邮件跟着「你学完没」走，不跟日历走
+
+日历和进度一定会分叉（生病、出差、单纯没学），所以「第几天」由 `progress.json` 决定，
+日历只用来算倒计时和落后天数。落后了也不会被日历甩下——第二天发来的还是同一课。
+
+```bash
+python english-mail-reminder.py --checkin        # 今天这课上完，进度 +1
+python english-mail-reminder.py --checkin 14     # 直接对齐到「已完成 14 课」
+python english-mail-reminder.py --dry-run        # 看看明天那封信长什么样
+git add -A && git commit -m "checkin: day 15" && git push
+```
+
+`--checkin` 会同时做两件事：把 `english-plan.md` 里那一天的行改成 ✅，并推进 `progress.json`。
+邮件头部会印上「进度 第 N 课 / 364 · 日历第 M 天 · 落后 K 天」，落后 ≥7 天时额外附一段补课办法。
+
+> 每次打卡都要 commit + push，否则云端读到的还是旧进度。
+> 没有 `progress.json` 时脚本退回原来的日历模式（向后兼容）。
+
 ## 日常怎么用
 
 | 想做什么 | 怎么做 |
@@ -54,7 +72,8 @@ git push -u origin main
 | 每天自动收信 | 什么都不用做，01:00 自动发 |
 | 今天没收到 | Actions 里看那次 run 的日志，或补跑一次 Run workflow |
 | 改计划 | 直接改 `english-plan.md` 里对应那周的文字，push 上去，第二天生效 |
-| 打卡 | 把 `☐` 改成 `✅`，commit 一下 |
+| 打卡 | `python english-mail-reminder.py --checkin` 然后 commit + push |
+| 落后了 | 什么都不用改，邮件自动停在「下一课」；按邮件里的补课办法追 |
 | 换邮箱/授权码 | 改 Secret，不用改代码 |
 
 ```bash

@@ -30,7 +30,10 @@ except Exception:  # noqa: BLE001
 BASE = Path(__file__).resolve().parent
 PLAN = BASE / "english-plan.md"
 CONFIG = BASE / "english-mail.config.json"
+PROGRESS = BASE / "progress.json"
 LOG = BASE / "mail.log"
+
+TOTAL_DAYS = 52 * 7
 
 WD = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
 
@@ -83,6 +86,50 @@ def clean(s: str) -> str:
     s = re.sub(r"\*\*(.+?)\*\*", r"\1", s)
     s = re.sub(r"`([^`]*)`", r"\1", s)
     return s.strip()
+
+
+# --------------------------------------------------------------------------- #
+# 进度锚点
+#   progress.json 决定「今天该学第几课」；日历只用来算倒计时和落后天数。
+#   邮件不再跟日历走，所以哪天没学，第二天还是同一课，不会被日历甩下。
+# --------------------------------------------------------------------------- #
+def load_progress_day():
+    """已完成到第几天（0..364）；文件不存在或格式不对返回 None（退回日历模式）"""
+    if not PROGRESS.exists():
+        return None
+    try:
+        data = json.loads(PROGRESS.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    v = data.get("completed_through_day")
+    if isinstance(v, bool) or not isinstance(v, int):
+        return None
+    return max(0, min(TOTAL_DAYS, v))
+
+
+def save_progress_day(n: int, note: str = "") -> None:
+    data = {
+        "completed_through_day": n,
+        "updated": dt.date.today().isoformat(),
+        "note": note or f"已完成第 1–{n} 课",
+    }
+    PROGRESS.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def mark_plan_day_done(text: str, day: int) -> str:
+    """把 english-plan.md 里第 day 天那行的 ☐ 改成 ✅；定位不到就原样返回"""
+    wn = (day - 1) // 7 + 1
+    idx = (day - 1) % 7 + 1
+    m = re.search(rf"^### W{wn:02d} · .+$", text, re.M)
+    if not m:
+        return text
+    nxt = re.search(r"^### W|^## ", text[m.end():], re.M)
+    end = m.end() + nxt.start() if nxt else len(text)
+    section = text[m.end():end]
+    patched, n = re.subn(rf"^(\| {idx} \|[^\n]*)\| ☐ \|$", r"\1| ✅ |", section, count=1, flags=re.M)
+    if n == 0:
+        return text
+    return text[: m.end()] + patched + text[end:]
 
 
 # --------------------------------------------------------------------------- #
@@ -214,14 +261,38 @@ def build(ctx: dict):
     if ctx.get("pre_start"):
         today_action = f"（计划 {ctx['start_text']} 开始，今天可先预热）{today_action}"
 
-    subject = f"[英语] {today:%m/%d} 第{day_no}天 · W{wn:02d} {wk['title']}"
+    if ctx["drift"] > 0:
+        drift_text = f"落后 {ctx['drift']} 天"
+    elif ctx["drift"] < 0:
+        drift_text = f"超前 {-ctx['drift']} 天"
+    else:
+        drift_text = "与日历同步"
+    anchor = ctx["anchor"]
+    cal_day = ctx["cal_day"]
+
+    if anchor is None:
+        subject = f"[英语] {today:%m/%d} 第{day_no}天 · W{wn:02d} {wk['title']}"
+    else:
+        tail = f" · 落后{ctx['drift']}天" if ctx["drift"] > 0 else ""
+        subject = f"[英语] {today:%m/%d} 进度{day_no}/{TOTAL_DAYS} · W{wn:02d} {wk['title']}{tail}"
 
     # ---------------- 纯文本 ----------------
     t = []
-    t.append(f"第 {day_no} 天 · {today:%Y-%m-%d}（{WD[today.weekday()]}）· W{wn:02d} {wk['title']}（{wk['phase']}）")
+    if anchor is None:
+        t.append(f"第 {day_no} 天 · {today:%Y-%m-%d}（{WD[today.weekday()]}）· W{wn:02d} {wk['title']}（{wk['phase']}）")
+    else:
+        t.append(f"进度 第 {day_no} / {TOTAL_DAYS} 课 · {today:%Y-%m-%d}（{WD[today.weekday()]}）· W{wn:02d} {wk['title']}（{wk['phase']}）")
+        t.append(f"已完成到第 {anchor} 课　│　日历第 {cal_day} 天　│　{drift_text}")
     if left >= 0:
         t.append(f"距离出发还有 {left} 天")
     t.append("")
+    if ctx["drift"] >= 7:
+        t.append(f"【日历超前 {ctx['drift']} 天 · 但不要跳课】")
+        t.append("  ① 每周日的长时段当「补课日」，先补最缺的那一课；")
+        t.append("  ② 平日晚间 +10 分钟，只补「精听 + 复述」两项；")
+        t.append("  ③ 一课连续 2 天没做完，就砍成只做「听写 + 复述」，别卡在原地。")
+        t.append("  目标：每周把落后减 3–4 天，4 周内归零。")
+        t.append("")
     t.append(f"【今天做什么 · {role}】")
     t.append(f"  {today_action}")
     t.append("")
@@ -363,6 +434,25 @@ def build(ctx: dict):
     left_html = (f'<span style="color:#ffd166;font-weight:600;">距出发 {left} 天</span>'
                  if left >= 0 else "")
 
+    if anchor is None:
+        day_label = f"第 {day_no} 天"
+        anchor_html = "按日历推进 · 未启用进度锚点"
+    else:
+        day_label = f"进度 第 {day_no} / {TOTAL_DAYS} 课"
+        anchor_html = f"已完成 1–{anchor} 课 · 日历第 {cal_day} 天 · {drift_text}"
+
+    catchup_html = ""
+    if ctx["drift"] >= 7:
+        catchup_html = (
+            '<div style="margin-bottom:18px;background:#fff4e5;border-left:4px solid #f0b429;'
+            'border-radius:6px;padding:14px 16px;font-size:13px;color:#5c4a1e;line-height:1.9;">'
+            f'<b>日历超前 {ctx["drift"]} 天，但不要跳课</b><br>'
+            '① 每周日的长时段当「补课日」，先补最缺的那一课；<br>'
+            '② 平日晚间 +10 分钟，只补「精听 + 复述」两项；<br>'
+            '③ 一课连续 2 天没做完，就砍成只做「听写 + 复述」，别卡在原地。<br>'
+            '目标：每周把落后减 3–4 天，4 周内归零。</div>'
+        )
+
     html_body = f"""<!DOCTYPE html>
 <html><body style="margin:0;padding:0;background:#f4f6f9;">
 <div style="max-width:640px;margin:0 auto;padding:24px 16px;
@@ -371,14 +461,16 @@ def build(ctx: dict):
 
     <div style="background:#1f3a5f;padding:20px 24px;">
       <div style="font-size:12px;color:#9db6d6;letter-spacing:.5px;">
-        第 {day_no} 天　{today:%Y-%m-%d} {WD[today.weekday()]}　W{wn:02d}/{52}　{left_html}
+        {day_label}　{today:%Y-%m-%d} {WD[today.weekday()]}　W{wn:02d}/{52}　{left_html}
       </div>
+      <div style="font-size:11px;color:#7f9cbf;margin-top:6px;">{anchor_html}</div>
       <div style="font-size:21px;color:#fff;font-weight:600;margin-top:8px;">{D(wk['title'])}</div>
       <div style="font-size:12px;color:#9db6d6;margin-top:4px;">{D(wk['phase'])}　·　{role}</div>
     </div>
 
     <div style="padding:22px 24px;">
 
+      {catchup_html}
       <div style="background:#f7f9fc;border:1px solid #e3ebf5;border-left:4px solid #2f6fed;
                   border-radius:6px;padding:16px 18px;">
         <div style="font-size:11px;color:#2f6fed;letter-spacing:1px;margin-bottom:8px;">
@@ -438,13 +530,29 @@ def main() -> None:
     ap.add_argument("--dry-run", action="store_true", help="只在控制台预览")
     ap.add_argument("--test", action="store_true", help="立刻发一封")
     ap.add_argument("--date", help="按指定日期生成（YYYY-MM-DD）")
+    ap.add_argument("--checkin", nargs="?", const="+1",
+                    help="打卡：默认把进度 +1；也可以给绝对值，如 --checkin 14")
     ap.add_argument("--config", default=str(CONFIG))
     args = ap.parse_args()
 
-    cfg = load_config(Path(args.config))
     if not PLAN.exists():
         sys.exit(f"[错误] 找不到 {PLAN}")
 
+    # ---- 打卡：标记今天的课 + 推进进度锚点，然后退出（不发信）----
+    if args.checkin is not None:
+        cur = load_progress_day() or 0
+        if args.checkin == "+1":
+            new = min(TOTAL_DAYS, cur + 1)
+        else:
+            new = max(1, min(TOTAL_DAYS, int(args.checkin)))
+        PLAN.write_text(mark_plan_day_done(PLAN.read_text(encoding="utf-8"), new), encoding="utf-8")
+        save_progress_day(new)
+        nxt = min(TOTAL_DAYS, new + 1)
+        print(f"已打卡：第 {new} 课完成 → 下一课 第 {nxt} 课（W{(nxt - 1) // 7 + 1:02d} 第 {(nxt - 1) % 7 + 1} 天）")
+        print(f"提交一下：git add -A && git commit -m \"checkin: day {new}\" && git push")
+        return
+
+    cfg = load_config(Path(args.config))
     text = PLAN.read_text(encoding="utf-8")
     weeks = parse_weeks(text)
     phrases = parse_phrases(text)
@@ -463,7 +571,15 @@ def main() -> None:
     now = dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=tz_off)
     today = dt.date.fromisoformat(args.date) if args.date else now.date()
     start = dt.date.fromisoformat(cfg["start_date"])
-    day_no = max(1, (today - start).days + 1)   # 计划开始前统一按第 1 天展示
+    cal_day = max(1, (today - start).days + 1)   # 计划开始前统一按第 1 天展示
+
+    anchor = load_progress_day()   # None = 未启用进度模式，退回日历模式
+    if anchor is None:
+        day_no = cal_day
+        drift = 0
+    else:
+        day_no = min(TOTAL_DAYS, max(1, anchor + 1))   # 今天学「下一课」
+        drift = cal_day - day_no                       # >0 表示日历超前
     week_no = max(1, min(52, (max(day_no, 1) - 1) // 7 + 1))
 
     trip = cfg.get("trip_date")
@@ -482,6 +598,7 @@ def main() -> None:
         "today": today, "day_no": day_no, "week_no": week_no, "week": wk,
         "routine": routine, "phrase": phrase, "stats": stats,
         "days_left": days_left, "day_done": day_done,
+        "anchor": anchor, "cal_day": cal_day, "drift": drift,
         "pre_start": today < start, "start_text": f"{start:%m/%d}",
     })
 
