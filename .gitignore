@@ -6,3 +6,9 @@ mail.out
 __pycache__/
 .tmp*
 .secret-value.json
+
+# 录音（每天一个 m4a，几十 MB，别进仓库）
+audio/
+*.m4a
+*.wav
+*.mp3

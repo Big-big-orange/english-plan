@@ -76,7 +76,7 @@ git add -A && git commit -m "checkin: day 15" && git push
 | 每天自动收信 | 什么都不用做，01:00 自动发 |
 | 今天没收到 | Actions 里看那次 run 的日志，或补跑一次 Run workflow |
 | 改计划 | 直接改 `english-plan.md` 里对应那周的文字，push 上去，第二天生效 |
-| 打卡 | `python english-mail-reminder.py --checkin` 然后 commit + push |
+| 打卡 | 双击 `checkin.bat`（= `--checkin` + commit + push），或手跑 `python english-mail-reminder.py --checkin` |
 | 落后了 | 什么都不用改，邮件自动停在「下一课」；按邮件里的补课办法追 |
 | 换邮箱/授权码 | 改 Secret，不用改代码 |
 
