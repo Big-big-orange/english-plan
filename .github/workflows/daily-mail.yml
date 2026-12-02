@@ -1,17 +1,17 @@
 name: english-mail
 
-# 为什么一天挂 5 个 cron：
-# GitHub 的 schedule 事件不是闹钟 —— 实测这个仓库的 run 比预定时间晚 4–21 小时
-# （2026-11-04 ~ 12-02 的 29 次：中位晚 6.7 小时，最晚 22:18 才发）。
-# 所以改成「一天多个槽位 + 每天只发一封」，尽量落在早上而不是半夜。
-on:
+# 准点触发靠 cron-job.org（外部定时器 → workflow_dispatch，01:00 北京时间）。
+# 下面的 cron 只是**兜底**：GitHub 的 schedule 不是闹钟 —— 实测本仓库的 run
+# 比预定时间晚 4–21 小时（2026-11-04 ~ 12-02 的 29 次：中位晚 6.7 小时，最晚 22:18）。
+# 兜底槽位一天几个，配合 sent_today.py 去重，保证“每天最多一封、外部挂了也不断”。
+on: 
   schedule:
     - cron: "0 17 * * *"   # UTC 17:00 = 北京 01:00
     - cron: "0 20 * * *"   # 北京 04:00
     - cron: "0 23 * * *"   # 北京 07:00
     - cron: "0 2 * * *"    # 北京 10:00
     - cron: "0 6 * * *"    # 北京 14:00
-  workflow_dispatch: {}    # 也可以在网页上手动点运行
+  workflow_dispatch: {}    # 主力通道：cron-job.org 每天 01:00 打这个；也可网页手动点
 
 permissions:
   contents: read
