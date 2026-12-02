@@ -1,13 +1,21 @@
 name: english-mail
 
+# 为什么一天挂 5 个 cron：
+# GitHub 的 schedule 事件不是闹钟 —— 实测这个仓库的 run 比预定时间晚 4–21 小时
+# （2026-11-04 ~ 12-02 的 29 次：中位晚 6.7 小时，最晚 22:18 才发）。
+# 所以改成「一天多个槽位 + 每天只发一封」，尽量落在早上而不是半夜。
 on:
   schedule:
-    # UTC 17:00 = 北京时间次日 01:00
-    - cron: "0 17 * * *"
-  workflow_dispatch: {}   # 也可以在网页上手动点运行
+    - cron: "0 17 * * *"   # UTC 17:00 = 北京 01:00
+    - cron: "0 20 * * *"   # 北京 04:00
+    - cron: "0 23 * * *"   # 北京 07:00
+    - cron: "0 2 * * *"    # 北京 10:00
+    - cron: "0 6 * * *"    # 北京 14:00
+  workflow_dispatch: {}    # 也可以在网页上手动点运行
 
 permissions:
   contents: read
+  actions: read            # 让 sent_today.py 能读「今天是否已发过」
 
 jobs:
   send:
@@ -20,15 +28,23 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Send today's mail
+      - name: Send today's mail (北京时间每天只发一封)
         env:
           ENGLISH_MAIL_CONFIG: ${{ secrets.ENGLISH_MAIL_CONFIG }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           if [ -z "${ENGLISH_MAIL_CONFIG:-}" ]; then
             echo "::error::缺少 secret ENGLISH_MAIL_CONFIG"
             exit 1
           fi
+
+          # 今天（北京时间）已经成功发过就跳过；前面某个 cron 槽位抢跑也走这里
+          if python .github/scripts/sent_today.py; then
+            exit 0
+          fi
+
           printf '%s' "$ENGLISH_MAIL_CONFIG" > english-mail.config.json
+          trap 'rm -f english-mail.config.json' EXIT
           python english-mail-reminder.py
           rm -f english-mail.config.json
