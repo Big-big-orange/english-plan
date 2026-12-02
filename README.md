@@ -64,6 +64,8 @@ git add -A && git commit -m "checkin: day 15" && git push
 ```
 
 `--checkin` 会同时做两件事：把 `english-plan.md` 里那一天的行改成 ✅，并推进 `progress.json`。
+给绝对值（`--checkin 14`）等于重定基线：第 1–14 课标 ✅、第 15 课以后退回 ☐，所以补账和纠错都用它，
+**不要手改 `progress.json`**，否则计划表和进度锚点会打架。
 邮件头部会印上「进度 第 N 课 / 364 · 日历第 M 天 · 落后 K 天」，落后 ≥7 天时额外附一段补课办法。
 
 > 每次打卡都要 commit + push，否则云端读到的还是旧进度。

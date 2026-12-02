@@ -116,8 +116,8 @@ def save_progress_day(n: int, note: str = "") -> None:
     PROGRESS.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def mark_plan_day_done(text: str, day: int) -> str:
-    """把 english-plan.md 里第 day 天那行的 ☐ 改成 ✅；定位不到就原样返回"""
+def mark_plan_day_done(text: str, day: int, done: bool = True) -> str:
+    """把 english-plan.md 里第 day 天那行的 ☐/✅ 改成 done 指定的状态；定位不到就原样返回"""
     wn = (day - 1) // 7 + 1
     idx = (day - 1) % 7 + 1
     m = re.search(rf"^### W{wn:02d} · .+$", text, re.M)
@@ -126,10 +126,19 @@ def mark_plan_day_done(text: str, day: int) -> str:
     nxt = re.search(r"^### W|^## ", text[m.end():], re.M)
     end = m.end() + nxt.start() if nxt else len(text)
     section = text[m.end():end]
-    patched, n = re.subn(rf"^(\| {idx} \|[^\n]*)\| ☐ \|$", r"\1| ✅ |", section, count=1, flags=re.M)
+    mark = "✅" if done else "☐"
+    patched, n = re.subn(rf"^(\| {idx} \|[^\n]*)\| [☐✅] \|$", rf"\1| {mark} |",
+                         section, count=1, flags=re.M)
     if n == 0:
         return text
     return text[: m.end()] + patched + text[end:]
+
+
+def sync_plan_to(text: str, through: int) -> str:
+    """按进度锚点对齐整份计划：第 1..through 课 = ✅，其余 = ☐（用于 --checkin N 重定基线）"""
+    for d in range(1, TOTAL_DAYS + 1):
+        text = mark_plan_day_done(text, d, done=d <= through)
+    return text
 
 
 # --------------------------------------------------------------------------- #
@@ -541,14 +550,18 @@ def main() -> None:
     # ---- 打卡：标记今天的课 + 推进进度锚点，然后退出（不发信）----
     if args.checkin is not None:
         cur = load_progress_day() or 0
+        text = PLAN.read_text(encoding="utf-8")
         if args.checkin == "+1":
             new = min(TOTAL_DAYS, cur + 1)
+            text = mark_plan_day_done(text, new)
         else:
+            # 给绝对值 = 重定基线：第 1..N 课 ✅，第 N+1.. 课退回 ☐
             new = max(1, min(TOTAL_DAYS, int(args.checkin)))
-        PLAN.write_text(mark_plan_day_done(PLAN.read_text(encoding="utf-8"), new), encoding="utf-8")
+            text = sync_plan_to(text, new)
+        PLAN.write_text(text, encoding="utf-8")
         save_progress_day(new)
         nxt = min(TOTAL_DAYS, new + 1)
-        print(f"已打卡：第 {new} 课完成 → 下一课 第 {nxt} 课（W{(nxt - 1) // 7 + 1:02d} 第 {(nxt - 1) % 7 + 1} 天）")
+        print(f"已打卡：进度 = 第 {new} 课完成 → 下一课 第 {nxt} 课（W{(nxt - 1) // 7 + 1:02d} 第 {(nxt - 1) % 7 + 1} 天）")
         print(f"提交一下：git add -A && git commit -m \"checkin: day {new}\" && git push")
         return
 
