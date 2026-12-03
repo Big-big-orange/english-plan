@@ -73,7 +73,9 @@ if errorlevel 1 (
 
 :done
 echo.
-echo [done] next mail follows lesson %TARGET% + 1.
+set /a NEXT=%TARGET%+1
+if %NEXT% gtr 364 set /a NEXT=364
+echo [done] next mail follows lesson %NEXT%.
 echo        To catch up or fix: edit checkin.ini, save, double click again.
 pause
 endlocal
