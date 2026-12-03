@@ -14,7 +14,9 @@
 | `english-plan.md` | 52 周打卡表，每天一条具体动作，App 名字写死在里面 |
 | `english-mail-reminder.py` | 读 md，生成邮件，通过 163 SMTP 发送（纯标准库） |
 | `progress.json` | 进度锚点（已完成到第几课），决定「今天发哪一课」 |
-| `checkin.bat` | 一键打卡：`--checkin` + commit + push |
+| `checkin.bat` | 双击打卡：读 `checkin.ini` → 打卡 → commit → push，一步到位 |
+| `checkin.ini` | 只放一个数字：`DAY=已完成到第几课`。双击前想改就改它 |
+| `checkin_ini.py` | `checkin.bat` 的小助手，负责读写 `checkin.ini`（给 batch 输出纯 ASCII） |
 | `.github/workflows/daily-mail.yml` | 实际发信的 job（被外部 cron 触发；GitHub 自己的 cron 保留作兜底） |
 | `.github/scripts/sent_today.py` | 查「北京时间今天是否已发过」，重复就跳过 |
 
@@ -123,13 +125,30 @@ curl -sS -o /dev/null -w "%{http_code}\n" -X POST \
 日历和进度一定会分叉（生病、出差、单纯没学），所以「第几课」由 `progress.json` 决定，
 日历只用来算倒计时和落后天数。
 
-```bash
-./checkin.bat              # 今天这课上完：--checkin + commit + push（cmd 里直接 checkin.bat）
-./checkin.bat 14           # 重定基线到「已完成第 14 课」，补账/纠错用
-python english-mail-reminder.py --dry-run   # 看看明天那封信长什么样
+**日常打卡：直接双击 `checkin.bat`。** 不需要开终端、不需要记命令。
+
+```
+双击 checkin.bat
+  ├ 读 checkin.ini（DAY=已完成到第几课）
+  ├ DAY == 进度记录 → 自动打卡下一课
+  ├ DAY != 进度记录 → 按 DAY 重定基线（补账 / 纠错）
+  └ 打卡 + commit + push，然后把新的数字写回 checkin.ini
 ```
 
-> Git Bash 下必须写 `./checkin.bat`（bash 不搜索当前目录）；用 `cmd` 则可以直接 `checkin.bat 14`。
+**补账或纠错**：编辑 `checkin.ini` 里的 `DAY=`，保存，再双击。
+
+```
+DAY=14   # 记录作废，退回「已完成第 14 课」，第 15 课起重新来
+DAY=20   # 一口气补到第 20 课（第 15–20 课全部标 ✅）
+```
+
+想不打开 ini 也行，命令行带参数（Git Bash 要加 `./`）：
+
+```bash
+./checkin.bat 14                            # = 把 DAY 写成 14 再双击
+python english-mail-reminder.py --dry-run   # 看看明天那封信长什么样
+python checkin_ini.py anchor                # 当前记录：已完成到第几课
+```
 
 `--checkin` 同时做两件事：把 `english-plan.md` 里那一天的行改成 ✅，并推进 `progress.json`。
 给绝对值（`--checkin 14`）等于重定基线：第 1–14 课标 ✅、第 15 课以后退回 ☐。
@@ -147,8 +166,8 @@ python english-mail-reminder.py --dry-run   # 看看明天那封信长什么样
 | 每天自动收信 | 什么都不用做，cron-job.org 01:00 触发 |
 | 今天没收到 | Actions 里看当天那次 run 的日志；也可以在 cron-job.org 点 Test run |
 | 今天想强制重发 | 本地 `python english-mail-reminder.py --test`（当天已发过时，云端触发会被去重挡住） |
-| 打卡 | `./checkin.bat`（= `--checkin` + commit + push） |
-| 补账 / 纠错 | `./checkin.bat N`（N = 实际完成到第几课） |
+| 打卡 | 双击 `checkin.bat` |
+| 补账 / 纠错 | 改 `checkin.ini` 的 `DAY=`，保存，双击 `checkin.bat` |
 | 改计划 | 改 `english-plan.md` 对应那周的文字，push，明天生效 |
 | 落后了 | 什么都不用改，邮件自动停在「下一课」，按邮件里的补课办法追 |
 | 换邮箱/授权码 | 改 Secret，不用改代码 |
