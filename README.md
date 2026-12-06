@@ -186,6 +186,32 @@ python checkin_ini.py anchor                # 当前记录：已完成到第几�
 - **别把授权码提交进仓库**：`.gitignore` 已屏蔽 `english-mail.config.json`，Secret 里的值只有 Actions 能读。
 - **录音不进仓库**：`.gitignore` 已屏蔽 `audio/`、`*.m4a`、`*.wav`、`*.mp3`，避免 `git add -A` 把几十 MB 录音推上去。
 
+## git push 连不上 GitHub（中国大陆常见）
+
+现象：浏览器能打开 github.com，但 `git push` 报
+`Failed to connect to github.com:443 after 21081 ms` 或 `Recv failure: Connection was reset`。
+
+原因：浏览器走的是系统代理（Clash/V2Ray 的「系统代理」开关），而 **git 不读系统代理**，
+它直连 443——于是被墙，而且 `github.com` 的 DNS 经常被污染（解析到 57.x 之类假 IP）。
+
+```bash
+# 只让 GitHub 走本地代理（Clash Verge 默认 7897，Clash for Windows 常见 7890）
+git config --global http.https://github.com.proxy http://127.0.0.1:7897
+git ls-remote origin main        # 能列出 sha 就是通了
+
+# 代理关了的时候要撤掉，否则 git 会去连 127.0.0.1:7897 而报「拒绝连接」
+git config --global --unset http.https://github.com.proxy
+```
+
+排查顺序：`netstat -ano | findstr LISTENING | findstr 7897` 确认端口在听 → 用
+`curl -x http://127.0.0.1:7897 -o /dev/null -w "%{http_code}" https://github.com` 验证代理能出去（200 即通）。
+
+不想用代理的话，改走 SSH 的 443 端口（公司网络通常放行）：
+
+```bash
+git remote set-url origin git@ssh.github.com:Big-big-orange/english-plan.git
+```
+
 ## 本地想手动发一封
 
 ```bash
