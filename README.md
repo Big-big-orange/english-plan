@@ -186,30 +186,56 @@ python checkin_ini.py anchor                # 当前记录：已完成到第几�
 - **别把授权码提交进仓库**：`.gitignore` 已屏蔽 `english-mail.config.json`，Secret 里的值只有 Actions 能读。
 - **录音不进仓库**：`.gitignore` 已屏蔽 `audio/`、`*.m4a`、`*.wav`、`*.mp3`，避免 `git add -A` 把几十 MB 录音推上去。
 
-## git push 连不上 GitHub（中国大陆常见）
+## git 连不上 GitHub（中国大陆，已解决）
 
 现象：浏览器能打开 github.com，但 `git push` 报
 `Failed to connect to github.com:443 after 21081 ms` 或 `Recv failure: Connection was reset`。
 
-原因：浏览器走的是系统代理（Clash/V2Ray 的「系统代理」开关），而 **git 不读系统代理**，
-它直连 443——于是被墙，而且 `github.com` 的 DNS 经常被污染（解析到 57.x 之类假 IP）。
+原因：浏览器跟随「系统代理」，而 **git 只认自己的 `http.proxy`，不读系统代理**，
+所以看起来「网是通的」，git 却在直连 443——再加上 `github.com` 的 DNS 被污染。
+
+### 现在走 SSH over 443，不依赖代理
+
+```
+origin = ssh://git@ssh.github.com:443/Big-big-orange/english-plan.git
+```
+
+这条通道走 443 端口的 SSH 协议，既没有 TLS SNI 特征、也不指向被污染的 IP，实测：
+
+```
+$ ssh -p 443 -T git@ssh.github.com
+Hi Big-big-orange! You've successfully authenticated, but GitHub does not provide shell access.
+```
+
+好处：**代理开不开、端口是不是 7897，都不影响 git**，也不用维护 `http.proxy` 配置
+（仓库里那份全局代理配置已经撤掉了）。
+
+想让它对别的仓库也生效（以后 clone 用 `git@github.com:...` 也能走 443），写 `~/.ssh/config`：
+
+```
+Host github.com
+  HostName ssh.github.com
+  Port 443
+  User git
+```
+
+### 万一 SSH 也被挡，回落到 HTTPS + 代理
 
 ```bash
-# 只让 GitHub 走本地代理（Clash Verge 默认 7897，Clash for Windows 常见 7890）
+git remote set-url origin https://github.com/Big-big-orange/english-plan.git
 git config --global http.https://github.com.proxy http://127.0.0.1:7897
-git ls-remote origin main        # 能列出 sha 就是通了
+git ls-remote origin main            # 列出 sha 就是通了
 
-# 代理关了的时候要撤掉，否则 git 会去连 127.0.0.1:7897 而报「拒绝连接」
+# 代理关掉后要撤，否则会报「连不上 127.0.0.1:7897」
 git config --global --unset http.https://github.com.proxy
 ```
 
-排查顺序：`netstat -ano | findstr LISTENING | findstr 7897` 确认端口在听 → 用
-`curl -x http://127.0.0.1:7897 -o /dev/null -w "%{http_code}" https://github.com` 验证代理能出去（200 即通）。
-
-不想用代理的话，改走 SSH 的 443 端口（公司网络通常放行）：
+端口不确定时先查（Clash Verge 默认 7897，Clash for Windows 常见 7890，V2RayN 的 HTTP 端口通常 10809）：
 
 ```bash
-git remote set-url origin git@ssh.github.com:Big-big-orange/english-plan.git
+netstat -ano | findstr LISTENING | findstr /r ":789[0-9] :10809"
+curl -x http://127.0.0.1:7897 -o /dev/null -w "%{http_code}
+" https://github.com   # 200 即代理可用
 ```
 
 ## 本地想手动发一封
